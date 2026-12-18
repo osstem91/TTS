@@ -1,0 +1,11 @@
+# Render Blueprint: GitHub 저장소 연결 후 "New > Blueprint"로 배포
+services:
+  - type: web
+    name: tts-relay
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"

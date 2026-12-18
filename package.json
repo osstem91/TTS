@@ -1,0 +1,13 @@
+{
+  "name": "tts-relay",
+  "version": "1.0.0",
+  "description": "웹 기반 TTS 중계: 송신 페이지에서 보낸 텍스트를 수신 PC에서 즉시 음성으로 출력",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

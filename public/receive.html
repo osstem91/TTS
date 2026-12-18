@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TTS 수신</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--fg:#1a1d21;--muted:#6b7280;--accent:#2563eb;--ok:#16a34a;--bad:#dc2626;--line:#e5e7eb;--field:#fff}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#e6e8eb;--muted:#9aa3af;--accent:#60a5fa;--line:#2a2f38;--field:#0f1115}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+  main{width:min(680px,94vw);margin:0 auto;padding:24px 0 48px}
+  header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}
+  h1{font-size:1.3rem;margin:0}
+  nav a{color:var(--accent);text-decoration:none;font-size:.9rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+  label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
+  input[type=text],input[type=password],select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--fg);font:inherit}
+  input[type=range]{width:100%}
+  input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+  .row>div{flex:1;min-width:150px}
+  .row:last-child{margin-bottom:0}
+  button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button.danger{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+  .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .grow{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:.9rem}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}
+  .dot.on{background:var(--ok)} .dot.err{background:var(--bad)}
+  .val{float:right;color:var(--fg)}
+  ul{list-style:none;margin:0;padding:0;max-height:340px;overflow:auto}
+  li{padding:8px 0;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between}
+  li:first-child{border-top:0}
+  li .t{white-space:pre-wrap;word-break:break-word}
+  li .m{color:var(--muted);font-size:.8rem;white-space:nowrap}
+  li.speaking .t{color:var(--accent);font-weight:600}
+  .empty,.hint{color:var(--muted);font-size:.9rem}
+  .hint{margin-top:8px}
+  .chk{display:flex;align-items:center;gap:6px;font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>TTS 수신</h1>
+    <nav><a href="/send" target="_blank" rel="noopener">송신 페이지 열기 ↗</a></nav>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <label for="channel">채널</label>
+        <input id="channel" type="text" maxlength="32" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="bar">
+      <button id="toggle" class="primary" type="button">▶ 수신 시작</button>
+      <span class="pill"><span class="dot" id="dot"></span><span id="state">대기 중</span></span>
+      <span class="grow"></span>
+      <label class="chk" style="margin:0"><input type="checkbox" id="mute"> 음소거 (내역만 표시)</label>
+    </div>
+    <div class="hint" id="hint">브라우저 정책상 음성 출력을 허용하려면 <b>수신 시작</b> 버튼을 한 번 눌러야 합니다. 이후 이 탭을 열어둔 동안 자동으로 읽어줍니다.</div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <div><label for="rate">속도 <span class="val" id="rateV"></span></label><input id="rate" type="range" min="0.5" max="2" step="0.1"></div>
+      <div><label for="pitch">음높이 <span class="val" id="pitchV"></span></label><input id="pitch" type="range" min="0" max="2" step="0.1"></div>
+      <div><label for="volume">볼륨 <span class="val" id="volumeV"></span></label><input id="volume" type="range" min="0" max="1" step="0.05"></div>
+    </div>
+    <div class="bar">
+      <button id="test" type="button">음성 테스트</button>
+      <button id="stop" class="danger" type="button">■ 재생 중지</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <label>수신 내역</label>
+    <ul id="log"></ul>
+    <div class="empty" id="empty">아직 수신한 메시지가 없습니다.</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+  const synth = window.speechSynthesis;
+  if (!synth) {
+    document.body.insertAdjacentHTML('afterbegin', '<p style="padding:16px;color:#dc2626">이 브라우저는 음성 합성(Web Speech API)을 지원하지 않습니다. Chrome 또는 Edge를 사용하세요.</p>');
+    return;
+  }
+
+  const params = new URLSearchParams(location.search);
+  $('channel').value = params.get('channel') || store.get('channel', 'default');
+  for (const [id, def] of [['rate', '1'], ['pitch', '1'], ['volume', '1']]) {
+    $(id).value = store.get(id, def);
+    const show = () => { $(id + 'V').textContent = Number($(id).value).toFixed(id === 'volume' ? 2 : 1); };
+    $(id).addEventListener('input', () => { store.set(id, $(id).value); show(); });
+    show();
+  }
+  $('mute').checked = store.get('mute', '0') === '1';
+  $('mute').onchange = () => { store.set('mute', $('mute').checked ? '1' : '0'); if ($('mute').checked) synth.cancel(); };
+
+  /* ---------- 한국어 음성 자동 선택 ---------- */
+  let voices = [];
+  function koVoice() {
+    const ko = voices.filter((v) => /^ko([-_]|$)/i.test(v.lang));
+    // 고품질(Natural/Online) 음성을 우선, 없으면 첫 번째 한국어 음성
+    return ko.find((v) => /natural|online/i.test(v.name)) || ko[0] || null;
+  }
+  const loadVoices = () => { voices = synth.getVoices(); };
+  loadVoices();
+  synth.addEventListener('voiceschanged', loadVoices);
+
+  /* ---------- 음성 출력 ---------- */
+  const alive = new Set(); // Chrome에서 utterance가 GC되어 onend가 안 오는 문제 방지
+
+  function chunk(text) {
+    // 문장 단위로 쪼개고, 너무 긴 문장은 140자 단위로 분할 (Chrome 긴 발화 끊김 방지)
+    const parts = text.match(/[^.!?。！？\n]+[.!?。！？]*/g) || [text];
+    const out = [];
+    for (const p of parts) {
+      let s = p.trim();
+      while (s.length > 140) {
+        let cut = s.lastIndexOf(' ', 140);
+        if (cut < 40) cut = 140;
+        out.push(s.slice(0, cut).trim());
+        s = s.slice(cut).trim();
+      }
+      if (s) out.push(s);
+    }
+    return out;
+  }
+
+  function speak(text, onDone) {
+    const parts = chunk(text);
+    const v = koVoice();
+    parts.forEach((part, i) => {
+      const u = new SpeechSynthesisUtterance(part);
+      u.lang = 'ko-KR';
+      if (v) u.voice = v;
+      u.rate = Number($('rate').value);
+      u.pitch = Number($('pitch').value);
+      u.volume = Number($('volume').value);
+      alive.add(u);
+      const finish = () => { alive.delete(u); if (i === parts.length - 1 && onDone) onDone(); };
+      u.onend = finish; u.onerror = finish;
+      synth.speak(u);
+    });
+  }
+
+  /* ---------- 내역 ---------- */
+  function addLog(m, speaking) {
+    $('empty').style.display = 'none';
+    const li = document.createElement('li');
+    if (speaking) li.classList.add('speaking');
+    const t = document.createElement('span'); t.className = 't'; t.textContent = m.text;
+    const time = document.createElement('span'); time.className = 'm';
+    time.textContent = new Date(m.at || Date.now()).toLocaleTimeString('ko-KR', { hour12: false });
+    li.append(t, time);
+    $('log').prepend(li);
+    while ($('log').children.length > 50) $('log').lastChild.remove();
+    return li;
+  }
+
+  /* ---------- 연결 ---------- */
+  let es = null;
+  function setState(kind, msg) {
+    $('dot').className = 'dot' + (kind === 'on' ? ' on' : kind === 'err' ? ' err' : '');
+    $('state').textContent = msg;
+  }
+
+  function start() {
+    const ch = $('channel').value.trim();
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(ch)) { setState('err', '채널은 영문/숫자/-/_ 1~32자'); return; }
+    store.set('channel', ch);
+    // 사용자 클릭 시점에 한 번 발화를 열어 두어 이후 자동 재생이 막히지 않게 함
+    synth.cancel();
+    const warm = new SpeechSynthesisUtterance(' '); warm.volume = 0; synth.speak(warm);
+
+    stop();
+    setState('', '연결 중…');
+    es = new EventSource(`/events?channel=${encodeURIComponent(ch)}`);
+    es.addEventListener('hello', () => setState('on', `수신 중 — 채널 "${ch}"`));
+    es.onopen = () => setState('on', `수신 중 — 채널 "${ch}"`);
+    es.onerror = () => {
+      if (es && es.readyState === EventSource.CLOSED) setState('err', '연결 거부됨 (채널 이름 확인)');
+      else setState('err', '연결 끊김 — 재연결 시도 중…');
+    };
+    es.addEventListener('speak', (e) => {
+      const m = JSON.parse(e.data);
+      if ($('mute').checked) { addLog(m, false); return; }
+      if (m.interrupt) synth.cancel();
+      const li = addLog(m, true);
+      speak(m.text, () => li.classList.remove('speaking'));
+    });
+    es.addEventListener('stop', () => synth.cancel());
+    $('toggle').textContent = '■ 수신 종료';
+    $('toggle').className = '';
+  }
+
+  function stop() {
+    if (es) { es.close(); es = null; }
+  }
+
+  $('toggle').onclick = () => {
+    if (es) { stop(); synth.cancel(); setState('', '대기 중'); $('toggle').textContent = '▶ 수신 시작'; $('toggle').className = 'primary'; }
+    else start();
+  };
+  $('stop').onclick = () => synth.cancel();
+  $('test').onclick = () => speak('음성 테스트입니다. 이 소리가 들리면 정상입니다.');
+
+  window.addEventListener('beforeunload', () => { stop(); synth.cancel(); });
+  if (params.get('autostart') === '1') $('hint').textContent += ' (autostart는 브라우저 정책상 클릭 없이는 소리가 나지 않을 수 있습니다.)';
+})();
+</script>
+</body>
+</html>

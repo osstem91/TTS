@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TTS 송신</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--fg:#1a1d21;--muted:#6b7280;--accent:#2563eb;--ok:#16a34a;--bad:#dc2626;--line:#e5e7eb;--field:#fff}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#e6e8eb;--muted:#9aa3af;--accent:#60a5fa;--line:#2a2f38;--field:#0f1115}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+  main{width:min(680px,94vw);margin:0 auto;padding:24px 0 48px}
+  header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}
+  h1{font-size:1.3rem;margin:0}
+  nav a{color:var(--accent);text-decoration:none;font-size:.9rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+  label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}
+  input[type=text],input[type=password],textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--fg);font:inherit}
+  textarea{resize:vertical;min-height:110px}
+  input:focus,textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .row{display:flex;gap:12px;flex-wrap:wrap}
+  .row>div{flex:1;min-width:150px}
+  .bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+  .bar .grow{flex:1}
+  button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button:disabled{opacity:.5;cursor:default}
+  .chk{display:flex;align-items:center;gap:6px;font-size:.9rem;color:var(--muted)}
+  .count{font-size:.8rem;color:var(--muted)}
+  #status{font-size:.9rem}
+  .ok{color:var(--ok)} .bad{color:var(--bad)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:6px}
+  .dot.on{background:var(--ok)}
+  ul{list-style:none;margin:0;padding:0}
+  li{padding:8px 0;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;align-items:flex-start}
+  li:first-child{border-top:0}
+  li .t{white-space:pre-wrap;word-break:break-word}
+  li .m{color:var(--muted);font-size:.8rem;white-space:nowrap}
+  li button{padding:4px 10px;font-size:.8rem}
+  .empty{color:var(--muted);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>TTS 송신</h1>
+    <nav><a href="/receive" target="_blank" rel="noopener">수신 페이지 열기 ↗</a></nav>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <div>
+        <label for="channel">채널</label>
+        <input id="channel" type="text" maxlength="32" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div style="margin-top:10px" id="listeners"><span class="dot"></span><span id="lcount">수신자 확인 중…</span></div>
+  </section>
+
+  <section class="card">
+    <label for="text">전송할 텍스트</label>
+    <textarea id="text" maxlength="500" placeholder="내용을 입력하고 Enter로 전송 (줄바꿈은 Shift+Enter)" autofocus></textarea>
+    <div class="bar">
+      <label class="chk"><input type="checkbox" id="interrupt"> 재생 중인 음성 끊고 즉시 출력</label>
+      <span class="count grow" id="count">0 / 500</span>
+      <button id="stop" type="button" title="수신 측 재생 중지">■ 중지</button>
+      <button id="send" class="primary" type="button">전송</button>
+    </div>
+    <div id="status" role="status" aria-live="polite" style="margin-top:8px;min-height:1.4em"></div>
+  </section>
+
+  <section class="card">
+    <label>보낸 내역 (클릭해서 다시 보내기)</label>
+    <ul id="history"></ul>
+    <div class="empty" id="empty">아직 보낸 메시지가 없습니다.</div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+  const params = new URLSearchParams(location.search);
+  $('channel').value = params.get('channel') || store.get('channel', 'default');
+  $('interrupt').checked = store.get('interrupt', '0') === '1';
+
+  const channel = () => $('channel').value.trim();
+
+  function setStatus(msg, cls) {
+    const el = $('status');
+    el.textContent = msg;
+    el.className = cls || '';
+  }
+
+  function valid() {
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(channel())) {
+      setStatus('채널은 영문/숫자/-/_ 1~32자만 가능합니다.', 'bad');
+      return false;
+    }
+    return true;
+  }
+
+  async function post(payload) {
+    const res = await fetch('/api/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: channel(), ...payload }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  }
+
+  const history = [];
+  function renderHistory() {
+    const ul = $('history');
+    ul.innerHTML = '';
+    $('empty').style.display = history.length ? 'none' : '';
+    for (const h of history) {
+      const li = document.createElement('li');
+      const t = document.createElement('span'); t.className = 't'; t.textContent = h.text;
+      const right = document.createElement('span'); right.className = 'm';
+      right.textContent = `${h.time} · ${h.delivered}명 `;
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = '다시 전송';
+      b.onclick = () => send(h.text);
+      right.appendChild(b);
+      li.append(t, right);
+      ul.appendChild(li);
+    }
+  }
+
+  let sending = false;
+  async function send(text) {
+    text = (text ?? $('text').value).trim();
+    if (!text || sending || !valid()) return;
+    sending = true; $('send').disabled = true;
+    try {
+      const r = await post({ text, interrupt: $('interrupt').checked });
+      const time = new Date().toLocaleTimeString('ko-KR', { hour12: false });
+      history.unshift({ text, time, delivered: r.delivered });
+      if (history.length > 30) history.pop();
+      renderHistory();
+      if (r.delivered > 0) setStatus(`전송 완료 — 수신자 ${r.delivered}명`, 'ok');
+      else setStatus('전송은 됐지만 현재 접속 중인 수신자가 없습니다.', 'bad');
+      $('text').value = ''; updateCount();
+    } catch (e) {
+      setStatus(`전송 실패: ${e.message}`, 'bad');
+    } finally {
+      sending = false; $('send').disabled = false; $('text').focus();
+    }
+  }
+
+  function updateCount() { $('count').textContent = `${$('text').value.length} / 500`; }
+
+  $('send').onclick = () => send();
+  $('stop').onclick = async () => {
+    if (!valid()) return;
+    try { const r = await post({ action: 'stop' }); setStatus(`중지 신호 전송 — 수신자 ${r.delivered}명`, 'ok'); }
+    catch (e) { setStatus(`실패: ${e.message}`, 'bad'); }
+  };
+  $('text').addEventListener('input', updateCount);
+  $('text').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  $('interrupt').onchange = () => store.set('interrupt', $('interrupt').checked ? '1' : '0');
+  for (const id of ['channel']) {
+    $(id).addEventListener('change', () => { store.set(id, $(id).value); poll(); });
+  }
+
+  async function poll() {
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(channel())) return;
+    try {
+      const res = await fetch(`/api/status?channel=${encodeURIComponent(channel())}`, { cache: 'no-store' });
+      const d = await res.json();
+      $('lcount').textContent = d.listeners > 0 ? `수신자 ${d.listeners}명 접속 중` : '접속 중인 수신자 없음';
+      document.querySelector('.dot').className = 'dot' + (d.listeners > 0 ? ' on' : '');
+    } catch { $('lcount').textContent = '서버에 연결할 수 없음'; }
+  }
+  poll(); setInterval(poll, 4000);
+  renderHistory();
+})();
+</script>
+</body>
+</html>
