@@ -50,8 +50,8 @@
   <section class="card">
     <div class="row">
       <div>
-        <label for="channel">채널</label>
-        <input id="channel" type="text" maxlength="32" autocomplete="off" spellcheck="false">
+        <label for="channel">채널 (여러 개는 쉼표로 구분, 예: room1, room2)</label>
+        <input id="channel" type="text" maxlength="400" autocomplete="off" spellcheck="false">
       </div>
     </div>
     <div style="margin-top:10px" id="listeners"><span class="dot"></span><span id="lcount">수신자 확인 중…</span></div>
@@ -87,7 +87,11 @@
   $('channel').value = params.get('channel') || store.get('channel', 'default');
   $('interrupt').checked = store.get('interrupt', '0') === '1';
 
-  const channel = () => $('channel').value.trim();
+  const parseChannels = (v) => {
+    const list = [...new Set(String(v).split(',').map((c) => c.trim()).filter(Boolean))];
+    return list.length >= 1 && list.length <= 10 && list.every((c) => /^[A-Za-z0-9_-]{1,32}$/.test(c)) ? list : null;
+  };
+  const channel = () => { const l = parseChannels($('channel').value); return l ? l.join(',') : ''; };
 
   function setStatus(msg, cls) {
     const el = $('status');
@@ -96,8 +100,8 @@
   }
 
   function valid() {
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(channel())) {
-      setStatus('채널은 영문/숫자/-/_ 1~32자만 가능합니다.', 'bad');
+    if (!channel()) {
+      setStatus('채널은 영문/숫자/-/_ 1~32자, 최대 10개, 쉼표로 구분해 주세요.', 'bad');
       return false;
     }
     return true;
@@ -167,15 +171,22 @@
   });
   $('interrupt').onchange = () => store.set('interrupt', $('interrupt').checked ? '1' : '0');
   for (const id of ['channel']) {
-    $(id).addEventListener('change', () => { store.set(id, $(id).value); poll(); });
+    $(id).addEventListener('change', () => { const l = parseChannels($(id).value); if (l) $(id).value = l.join(', '); store.set(id, $(id).value); poll(); });
   }
 
   async function poll() {
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(channel())) return;
+    if (!channel()) return;
     try {
       const res = await fetch(`/api/status?channel=${encodeURIComponent(channel())}`, { cache: 'no-store' });
       const d = await res.json();
-      $('lcount').textContent = d.listeners > 0 ? `수신자 ${d.listeners}명 접속 중` : '접속 중인 수신자 없음';
+      const multi = d.channels.length > 1;
+      let who = '';
+      if (d.names.length || d.unnamed) {
+        who = ': ' + [...d.names, d.unnamed ? (d.names.length ? `익명 ${d.unnamed}명` : `이름 없음 ${d.unnamed}명`) : ''].filter(Boolean).join(', ');
+      }
+      $('lcount').textContent = d.listeners > 0
+        ? `수신자 ${d.listeners}명 접속 중${who}` + (multi ? ' (' + d.channels.map((c) => `${c}: ${d.by[c]}`).join(', ') + ')' : '')
+        : '접속 중인 수신자 없음';
       document.querySelector('.dot').className = 'dot' + (d.listeners > 0 ? ' on' : '');
     } catch { $('lcount').textContent = '서버에 연결할 수 없음'; }
   }

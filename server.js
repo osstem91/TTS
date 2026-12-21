@@ -1,9 +1,9 @@
 'use strict';
 /**
  * TTS 중계 서버 (의존성 없음, Node 18+)
- *  - GET  /events?channel=NAME             수신자가 SSE로 구독
- *  - POST /api/send  {channel,text,interrupt?,action?}  송신
- *  - GET  /api/status?channel=NAME         현재 수신자 수
+ *  - GET  /events?channel=a,b,c[&name=이름]  수신자가 SSE로 구독 (쉼표로 여러 채널, 이름은 선택)
+ *  - POST /api/send  {channel:"a,b" | channels:[..],text,interrupt?,action?}  송신 (여러 채널 동시)
+ *  - GET  /api/status?channel=a,b          채널별/전체 수신자 수
  *  - /  /send  /receive                    정적 페이지
  *
  * 환경변수: PORT(기본 3000), MAX_LEN(기본 500), RATE_PER_MIN(기본 60), TRUST_PROXY(1이면 X-Forwarded-For 사용)
@@ -23,10 +23,23 @@ const PAGES = { '/': 'index.html', '/send': 'send.html', '/receive': 'receive.ht
 
 /** channel name -> Set<ServerResponse> */
 const channels = new Map();
+/** 연결(res) -> 수신자 이름(선택) */
+const names = new Map();
 /** ip -> {count, reset} */
 const rates = new Map();
 
+const MAX_CHANNELS = 10;
+const cleanName = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 20) : '');
 const validChannel = (c) => typeof c === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(c);
+
+/** "a, b,c" 또는 ["a","b"] -> 중복 제거된 채널 배열. 잘못된 값이 있으면 null */
+function parseChannels(input) {
+  const raw = Array.isArray(input) ? input : typeof input === 'string' ? input.split(',') : null;
+  if (!raw) return null;
+  const list = [...new Set(raw.map((c) => (typeof c === 'string' ? c.trim() : c)).filter((c) => c !== ''))];
+  if (list.length === 0 || list.length > MAX_CHANNELS) return null;
+  return list.every(validChannel) ? list : null;
+}
 
 function clientIp(req) {
   if (TRUST_PROXY) {
@@ -79,12 +92,13 @@ function readBody(req, limit = 8 * 1024) {
   });
 }
 
-function broadcast(channel, event, data) {
-  const set = channels.get(channel);
-  if (!set) return 0;
+/** 여러 채널의 구독자를 합집합으로 모아 연결당 한 번만 전송 */
+function broadcast(list, event, data) {
+  const targets = new Set();
+  for (const ch of list) for (const res of channels.get(ch) || []) targets.add(res);
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   let n = 0;
-  for (const res of set) {
+  for (const res of targets) {
     try {
       res.write(payload);
       n += 1;
@@ -96,8 +110,8 @@ function broadcast(channel, event, data) {
 }
 
 function handleEvents(req, res, url) {
-  const channel = url.searchParams.get('channel');
-  if (!validChannel(channel)) return json(res, 400, { error: 'invalid channel' });
+  const list = parseChannels(url.searchParams.get('channel'));
+  if (!list) return json(res, 400, { error: `invalid channel (영문/숫자/-/_ 1~32자, 최대 ${MAX_CHANNELS}개, 쉼표로 구분)` });
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -107,14 +121,23 @@ function handleEvents(req, res, url) {
   });
   res.write('retry: 2000\n\n');
 
-  let set = channels.get(channel);
-  if (!set) channels.set(channel, (set = new Set()));
-  set.add(res);
-  res.write(`event: hello\ndata: ${JSON.stringify({ channel, listeners: set.size })}\n\n`);
+  const name = cleanName(url.searchParams.get('name'));
+  if (name) names.set(res, name);
+  for (const ch of list) {
+    let set = channels.get(ch);
+    if (!set) channels.set(ch, (set = new Set()));
+    set.add(res);
+  }
+  res.write(`event: hello\ndata: ${JSON.stringify({ channels: list })}\n\n`);
 
   req.on('close', () => {
-    set.delete(res);
-    if (set.size === 0) channels.delete(channel);
+    names.delete(res);
+    for (const ch of list) {
+      const set = channels.get(ch);
+      if (!set) continue;
+      set.delete(res);
+      if (set.size === 0) channels.delete(ch);
+    }
   });
 }
 
@@ -127,10 +150,11 @@ async function handleSend(req, res) {
   } catch (e) {
     return json(res, e.status || 400, { error: e.status === 413 ? 'payload too large' : 'invalid json' });
   }
-  if (!validChannel(body.channel)) return json(res, 400, { error: 'invalid channel' });
+  const list = parseChannels(body.channels ?? body.channel);
+  if (!list) return json(res, 400, { error: `invalid channel (최대 ${MAX_CHANNELS}개, 쉼표로 구분)` });
 
   if (body.action === 'stop') {
-    const delivered = broadcast(body.channel, 'stop', { at: Date.now() });
+    const delivered = broadcast(list, 'stop', { at: Date.now() });
     return json(res, 200, { ok: true, delivered });
   }
 
@@ -138,8 +162,9 @@ async function handleSend(req, res) {
   if (!text) return json(res, 400, { error: 'empty text' });
   if (text.length > MAX_LEN) return json(res, 400, { error: `text too long (max ${MAX_LEN})` });
 
-  const delivered = broadcast(body.channel, 'speak', {
+  const delivered = broadcast(list, 'speak', {
     id: crypto.randomUUID(),
+    channels: list,
     text,
     interrupt: body.interrupt === true,
     at: Date.now(),
@@ -166,9 +191,16 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/events') return handleEvents(req, res, url);
     if (req.method === 'POST' && url.pathname === '/api/send') return await handleSend(req, res);
     if (req.method === 'GET' && url.pathname === '/api/status') {
-      const channel = url.searchParams.get('channel');
-      if (!validChannel(channel)) return json(res, 400, { error: 'invalid channel' });
-      return json(res, 200, { channel, listeners: channels.get(channel)?.size || 0 });
+      const list = parseChannels(url.searchParams.get('channel'));
+      if (!list) return json(res, 400, { error: 'invalid channel' });
+      const by = {};
+      const uniq = new Set();
+      for (const ch of list) {
+        by[ch] = channels.get(ch)?.size || 0;
+        for (const r of channels.get(ch) || []) uniq.add(r);
+      }
+      const named = [...uniq].map((r) => names.get(r)).filter(Boolean);
+      return json(res, 200, { channels: list, by, listeners: uniq.size, names: [...new Set(named)], unnamed: uniq.size - named.length });
     }
     if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true });
     if (req.method === 'GET' && PAGES[url.pathname]) return serveStatic(res, PAGES[url.pathname]);
