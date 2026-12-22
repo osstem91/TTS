@@ -12,3 +12,8 @@ git commit -m "메모."
 git push
 
 git status 확인
+
+## rejected >  (fetch first) 에러 뜬 경우 :
+git pull --rebase origin main
+
+git push origin main
