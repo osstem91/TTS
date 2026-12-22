@@ -54,10 +54,6 @@
         <label for="channel">채널 (여러 개는 쉼표로 구분, 예: room1, room2)</label>
         <input id="channel" type="text" maxlength="400" autocomplete="off" spellcheck="false">
       </div>
-      <div>
-        <label for="name">내 이름 (선택)</label>
-        <input id="name" type="text" maxlength="20" autocomplete="off" placeholder="입력하면 송신자 화면에 표시됩니다">
-      </div>
     </div>
     <div class="bar">
       <button id="toggle" class="primary" type="button">▶ 수신 시작</button>
@@ -100,7 +96,6 @@
 
   const params = new URLSearchParams(location.search);
   $('channel').value = params.get('channel') || store.get('channel', 'default');
-  $('name').value = params.get('name') || store.get('name', '');
   for (const [id, def] of [['rate', '1'], ['pitch', '1'], ['volume', '1']]) {
     $(id).value = store.get(id, def);
     const show = () => { $(id + 'V').textContent = Number($(id).value).toFixed(id === 'volume' ? 2 : 1); };
@@ -193,15 +188,13 @@
     const ch = list.join(', ');
     $('channel').value = ch;
     store.set('channel', ch);
-    const nm = $('name').value.trim().slice(0, 20);
-    store.set('name', nm);
     // 사용자 클릭 시점에 한 번 발화를 열어 두어 이후 자동 재생이 막히지 않게 함
     synth.cancel();
     const warm = new SpeechSynthesisUtterance(' '); warm.volume = 0; synth.speak(warm);
 
     stop();
     setState('', '연결 중…');
-    es = new EventSource(`/events?channel=${encodeURIComponent(list.join(','))}` + (nm ? `&name=${encodeURIComponent(nm)}` : ''));
+    es = new EventSource(`/events?channel=${encodeURIComponent(list.join(','))}`);
     es.addEventListener('hello', () => setState('on', `수신 중 — 채널 ${ch}`));
     es.onopen = () => setState('on', `수신 중 — 채널 ${ch}`);
     es.onerror = () => {

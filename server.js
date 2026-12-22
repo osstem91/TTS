@@ -1,9 +1,10 @@
 'use strict';
 /**
  * TTS 중계 서버 (의존성 없음, Node 18+)
- *  - GET  /events?channel=a,b,c[&name=이름]  수신자가 SSE로 구독 (쉼표로 여러 채널, 이름은 선택)
+ *  - GET  /events?channel=a,b,c            수신자가 SSE로 구독 (쉼표로 여러 채널)
  *  - POST /api/send  {channel:"a,b" | channels:[..],text,interrupt?,action?}  송신 (여러 채널 동시)
- *  - GET  /api/status?channel=a,b          채널별/전체 수신자 수
+ *  - POST /api/presence {channels,id,name?,leave?}  송신 페이지 접속 신호(하트비트) + 현황 반환
+ *  - GET  /api/status?channel=a,b          채널별 수신자/송신자 현황
  *  - /  /send  /receive                    정적 페이지
  *
  * 환경변수: PORT(기본 3000), MAX_LEN(기본 500), RATE_PER_MIN(기본 60), TRUST_PROXY(1이면 X-Forwarded-For 사용)
@@ -23,8 +24,9 @@ const PAGES = { '/': 'index.html', '/send': 'send.html', '/receive': 'receive.ht
 
 /** channel name -> Set<ServerResponse> */
 const channels = new Map();
-/** 연결(res) -> 수신자 이름(선택) */
-const names = new Map();
+/** channel -> Map<id, {name, seen}> : 접속 중인 송신 페이지 */
+const senders = new Map();
+const SENDER_TTL = 12_000;
 /** ip -> {count, reset} */
 const rates = new Map();
 
@@ -49,15 +51,16 @@ function clientIp(req) {
   return req.socket.remoteAddress || 'unknown';
 }
 
-function rateLimited(ip) {
+function rateLimited(ip, limit = RATE_PER_MIN, bucket = 'send') {
   const now = Date.now();
-  let r = rates.get(ip);
+  const key = `${bucket}:${ip}`;
+  let r = rates.get(key);
   if (!r || now > r.reset) {
     r = { count: 0, reset: now + 60_000 };
-    rates.set(ip, r);
+    rates.set(key, r);
   }
   r.count += 1;
-  return r.count > RATE_PER_MIN;
+  return r.count > limit;
 }
 setInterval(() => {
   const now = Date.now();
@@ -121,8 +124,6 @@ function handleEvents(req, res, url) {
   });
   res.write('retry: 2000\n\n');
 
-  const name = cleanName(url.searchParams.get('name'));
-  if (name) names.set(res, name);
   for (const ch of list) {
     let set = channels.get(ch);
     if (!set) channels.set(ch, (set = new Set()));
@@ -131,7 +132,6 @@ function handleEvents(req, res, url) {
   res.write(`event: hello\ndata: ${JSON.stringify({ channels: list })}\n\n`);
 
   req.on('close', () => {
-    names.delete(res);
     for (const ch of list) {
       const set = channels.get(ch);
       if (!set) continue;
@@ -139,6 +139,79 @@ function handleEvents(req, res, url) {
       if (set.size === 0) channels.delete(ch);
     }
   });
+}
+
+function pruneSenders() {
+  const now = Date.now();
+  for (const [ch, m] of senders) {
+    for (const [id, v] of m) if (now - v.seen > SENDER_TTL) m.delete(id);
+    if (m.size === 0) senders.delete(ch);
+  }
+}
+
+/** 지정 채널들의 수신자/송신자 접속 현황 */
+function snapshot(list) {
+  pruneSenders();
+  const rUniq = new Set();
+  const rBy = {};
+  const sUniq = new Set();
+  const sBy = {};
+  for (const ch of list) {
+    const set = channels.get(ch);
+    rBy[ch] = set ? set.size : 0;
+    for (const res of set || []) rUniq.add(res);
+    const m = senders.get(ch);
+    const names = [];
+    let anonymous = 0;
+    for (const [id, v] of m || []) {
+      sUniq.add(id);
+      if (v.name) names.push(v.name); else anonymous += 1;
+    }
+    sBy[ch] = { count: m ? m.size : 0, names, anonymous };
+  }
+  return {
+    channels: list,
+    receivers: { total: rUniq.size, by: rBy },
+    senders: { total: sUniq.size, by: sBy },
+  };
+}
+
+async function handlePresence(req, res) {
+  if (rateLimited(clientIp(req), 300, 'presence')) return json(res, 429, { error: 'too many requests' });
+  let body;
+  try {
+    body = JSON.parse((await readBody(req)) || '{}');
+  } catch (e) {
+    return json(res, e.status || 400, { error: 'invalid json' });
+  }
+  const id = body.id;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(id)) return json(res, 400, { error: 'invalid id' });
+
+  if (body.leave === true) {
+    for (const [ch, m] of senders) {
+      m.delete(id);
+      if (m.size === 0) senders.delete(ch);
+    }
+    return json(res, 200, { ok: true });
+  }
+  const list = parseChannels(body.channels ?? body.channel);
+  if (!list) return json(res, 400, { error: 'invalid channel' });
+
+  const name = cleanName(body.name);
+  const now = Date.now();
+  // 채널을 바꾼 경우 이전 채널 기록은 제거
+  for (const [ch, m] of senders) {
+    if (!list.includes(ch)) {
+      m.delete(id);
+      if (m.size === 0) senders.delete(ch);
+    }
+  }
+  for (const ch of list) {
+    let m = senders.get(ch);
+    if (!m) senders.set(ch, (m = new Map()));
+    m.set(id, { name, seen: now });
+  }
+  json(res, 200, snapshot(list));
 }
 
 async function handleSend(req, res) {
@@ -190,17 +263,11 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'GET' && url.pathname === '/events') return handleEvents(req, res, url);
     if (req.method === 'POST' && url.pathname === '/api/send') return await handleSend(req, res);
+    if (req.method === 'POST' && url.pathname === '/api/presence') return await handlePresence(req, res);
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const list = parseChannels(url.searchParams.get('channel'));
       if (!list) return json(res, 400, { error: 'invalid channel' });
-      const by = {};
-      const uniq = new Set();
-      for (const ch of list) {
-        by[ch] = channels.get(ch)?.size || 0;
-        for (const r of channels.get(ch) || []) uniq.add(r);
-      }
-      const named = [...uniq].map((r) => names.get(r)).filter(Boolean);
-      return json(res, 200, { channels: list, by, listeners: uniq.size, names: [...new Set(named)], unnamed: uniq.size - named.length });
+      return json(res, 200, snapshot(list));
     }
     if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true });
     if (req.method === 'GET' && PAGES[url.pathname]) return serveStatic(res, PAGES[url.pathname]);

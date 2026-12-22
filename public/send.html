@@ -31,6 +31,12 @@
   .ok{color:var(--ok)} .bad{color:var(--bad)}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:6px}
   .dot.on{background:var(--ok)}
+  .presence{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+  .prow{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin-top:6px;font-size:.95rem}
+  .dot{flex:none;align-self:center}
+  .phead{font-weight:600;white-space:nowrap}
+  .pbody{color:var(--muted)}
+  .pbody div{margin-bottom:2px}
   ul{list-style:none;margin:0;padding:0}
   li{padding:8px 0;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;align-items:flex-start}
   li:first-child{border-top:0}
@@ -53,8 +59,15 @@
         <label for="channel">채널 (여러 개는 쉼표로 구분, 예: room1, room2)</label>
         <input id="channel" type="text" maxlength="400" autocomplete="off" spellcheck="false">
       </div>
+      <div>
+        <label for="name">내 이름 (선택)</label>
+        <input id="name" type="text" maxlength="20" autocomplete="off" placeholder="접속 현황에 표시됩니다">
+      </div>
     </div>
-    <div style="margin-top:10px" id="listeners"><span class="dot"></span><span id="lcount">수신자 확인 중…</span></div>
+    <div class="presence" id="presence" aria-live="polite">
+      <div class="prow"><span class="dot" id="rdot"></span><span class="phead" id="rhead">수신자 확인 중…</span><span class="pbody" id="rbody"></span></div>
+      <div class="prow"><span class="dot" id="sdot"></span><span class="phead" id="shead">송신자 확인 중…</span><div class="pbody" id="sbody"></div></div>
+    </div>
   </section>
 
   <section class="card">
@@ -85,6 +98,7 @@
   };
   const params = new URLSearchParams(location.search);
   $('channel').value = params.get('channel') || store.get('channel', 'default');
+  $('name').value = params.get('name') || store.get('name', '');
   $('interrupt').checked = store.get('interrupt', '0') === '1';
 
   const parseChannels = (v) => {
@@ -174,22 +188,56 @@
     $(id).addEventListener('change', () => { const l = parseChannels($(id).value); if (l) $(id).value = l.join(', '); store.set(id, $(id).value); poll(); });
   }
 
+  const clientId = (() => {
+    try { const v = sessionStorage.getItem('cid'); if (v) return v; } catch {}
+    let id = '';
+    const abc = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    for (let i = 0; i < 20; i++) id += abc[Math.floor(Math.random() * abc.length)];
+    try { sessionStorage.setItem('cid', id); } catch {}
+    return id;
+  })();
+
+  function renderPresence(d) {
+    const rlist = d.channels.map((c) => `${c}: ${d.receivers.by[c]}`).join(', ');
+    $('rhead').textContent = `수신자 ${d.receivers.total}명 접속 :`;
+    $('rbody').textContent = `[${rlist}]`;
+    $('rdot').className = 'dot' + (d.receivers.total > 0 ? ' on' : '');
+
+    $('shead').textContent = `송신자 ${d.senders.total}명 접속 :`;
+    $('sdot').className = 'dot' + (d.senders.total > 0 ? ' on' : '');
+    const box = $('sbody');
+    box.innerHTML = '';
+    for (const c of d.channels) {
+      const v = d.senders.by[c];
+      const who = [...v.names];
+      if (v.anonymous) who.push(v.anonymous > 1 ? `익명 ${v.anonymous}명` : '익명');
+      const line = document.createElement('div');
+      line.textContent = `[${c}: ${v.count}` + (who.length ? ` - ${who.join(', ')}` : '') + ']';
+      box.appendChild(line);
+    }
+  }
+
   async function poll() {
     if (!channel()) return;
     try {
-      const res = await fetch(`/api/status?channel=${encodeURIComponent(channel())}`, { cache: 'no-store' });
-      const d = await res.json();
-      const multi = d.channels.length > 1;
-      let who = '';
-      if (d.names.length || d.unnamed) {
-        who = ': ' + [...d.names, d.unnamed ? (d.names.length ? `익명 ${d.unnamed}명` : `이름 없음 ${d.unnamed}명`) : ''].filter(Boolean).join(', ');
-      }
-      $('lcount').textContent = d.listeners > 0
-        ? `수신자 ${d.listeners}명 접속 중${who}` + (multi ? ' (' + d.channels.map((c) => `${c}: ${d.by[c]}`).join(', ') + ')' : '')
-        : '접속 중인 수신자 없음';
-      document.querySelector('.dot').className = 'dot' + (d.listeners > 0 ? ' on' : '');
-    } catch { $('lcount').textContent = '서버에 연결할 수 없음'; }
+      const res = await fetch('/api/presence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channels: channel(), id: clientId, name: $('name').value.trim().slice(0, 20) }),
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      renderPresence(await res.json());
+    } catch {
+      $('rhead').textContent = '서버에 연결할 수 없음'; $('rbody').textContent = '';
+      $('shead').textContent = ''; $('sbody').textContent = '';
+      $('rdot').className = 'dot'; $('sdot').className = 'dot';
+    }
   }
+  $('name').addEventListener('change', () => { store.set('name', $('name').value.trim()); poll(); });
+  window.addEventListener('pagehide', () => {
+    try { navigator.sendBeacon('/api/presence', new Blob([JSON.stringify({ id: clientId, leave: true })], { type: 'application/json' })); } catch {}
+  });
   poll(); setInterval(poll, 4000);
   renderHistory();
 })();

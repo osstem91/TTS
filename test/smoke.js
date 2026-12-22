@@ -37,14 +37,27 @@ const send = (body) =>
     const a = { text: '' }, b = { text: '' }, ab = { text: '' };
     assert.strictEqual(await subscribe('a', a), 200);
     assert.strictEqual(await subscribe('b', b), 200);
-    assert.strictEqual(await subscribe('a, b', ab, '홍길동'), 200); // 다중 채널 구독
+    assert.strictEqual(await subscribe('a, b', ab), 200); // 다중 채널 구독
     await sleep(200);
 
     const st = await (await fetch(`${B}/api/status?channel=a,b`)).json();
-    assert.strictEqual(st.listeners, 3);
-    assert.strictEqual(st.by.a, 2);
-    assert.deepStrictEqual(st.names, ['홍길동']);
-    assert.strictEqual(st.unnamed, 2);
+    assert.strictEqual(st.receivers.total, 3);
+    assert.strictEqual(st.receivers.by.a, 2);
+
+    // 송신자 접속 현황 (presence)
+    const pres = (body) => fetch(`${B}/api/presence`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    assert.strictEqual((await pres({ channels: 'a', id: 'x' })).status, 400); // id 형식 오류
+    await pres({ channels: 'a, b', id: 'sender-0001', name: '홍길동' });
+    const p = await (await pres({ channels: 'a', id: 'sender-0002' })).json();
+    assert.strictEqual(p.senders.total, 2);
+    assert.deepStrictEqual(p.senders.by.a, { count: 2, names: ['홍길동'], anonymous: 1 });
+    assert.strictEqual(p.receivers.by.a, 2);
+    await pres({ id: 'sender-0001', leave: true });
+    const p2 = await (await fetch(`${B}/api/status?channel=a,b`)).json();
+    assert.strictEqual(p2.senders.total, 1);
+    assert.strictEqual(p2.senders.by.b.count, 0);
 
     // 단일 채널 전송: a, ab만 수신
     let r = await (await send({ channel: 'a', text: '안녕' })).json();
