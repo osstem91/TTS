@@ -4,7 +4,7 @@
  *  - GET  /events?channel=a,b,c            수신자가 SSE로 구독 (쉼표로 여러 채널)
  *  - POST /api/send  {channel:"a,b" | channels:[..],text,interrupt?,action?}  송신 (여러 채널 동시)
  *  - POST /api/presence {channels,id,name?,leave?}  송신 페이지 접속 신호(하트비트) + 현황 반환
- *  - GET  /api/status?channel=a,b          채널별 수신자/송신자 현황
+ *  - GET  /api/status                      전체 채널(1ch~5ch)별 수신자/송신자 현황
  *  - /  /send  /receive                    정적 페이지
  *
  * 환경변수: PORT(기본 3000), MAX_LEN(기본 500), RATE_PER_MIN(기본 60), TRUST_PROXY(1이면 X-Forwarded-For 사용)
@@ -30,9 +30,11 @@ const SENDER_TTL = 12_000;
 /** ip -> {count, reset} */
 const rates = new Map();
 
-const MAX_CHANNELS = 10;
+/** 사용 가능한 채널(고정). 변경 시 public/send.html, public/receive.html의 CHANNELS도 함께 수정 */
+const CHANNEL_LIST = ['1ch', '2ch', '3ch', '4ch', '5ch'];
+const MAX_CHANNELS = CHANNEL_LIST.length;
 const cleanName = (v) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 20) : '');
-const validChannel = (c) => typeof c === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(c);
+const validChannel = (c) => typeof c === 'string' && CHANNEL_LIST.includes(c);
 
 /** "a, b,c" 또는 ["a","b"] -> 중복 제거된 채널 배열. 잘못된 값이 있으면 null */
 function parseChannels(input) {
@@ -114,7 +116,7 @@ function broadcast(list, event, data) {
 
 function handleEvents(req, res, url) {
   const list = parseChannels(url.searchParams.get('channel'));
-  if (!list) return json(res, 400, { error: `invalid channel (영문/숫자/-/_ 1~32자, 최대 ${MAX_CHANNELS}개, 쉼표로 구분)` });
+  if (!list) return json(res, 400, { error: `invalid channel (사용 가능: ${CHANNEL_LIST.join(', ')})` });
 
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -211,7 +213,7 @@ async function handlePresence(req, res) {
     if (!m) senders.set(ch, (m = new Map()));
     m.set(id, { name, seen: now });
   }
-  json(res, 200, snapshot(list));
+  json(res, 200, snapshot(CHANNEL_LIST));
 }
 
 async function handleSend(req, res) {
@@ -224,7 +226,7 @@ async function handleSend(req, res) {
     return json(res, e.status || 400, { error: e.status === 413 ? 'payload too large' : 'invalid json' });
   }
   const list = parseChannels(body.channels ?? body.channel);
-  if (!list) return json(res, 400, { error: `invalid channel (최대 ${MAX_CHANNELS}개, 쉼표로 구분)` });
+  if (!list) return json(res, 400, { error: `invalid channel (사용 가능: ${CHANNEL_LIST.join(', ')})` });
 
   if (body.action === 'stop') {
     const delivered = broadcast(list, 'stop', { at: Date.now() });
@@ -265,9 +267,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/api/send') return await handleSend(req, res);
     if (req.method === 'POST' && url.pathname === '/api/presence') return await handlePresence(req, res);
     if (req.method === 'GET' && url.pathname === '/api/status') {
-      const list = parseChannels(url.searchParams.get('channel'));
-      if (!list) return json(res, 400, { error: 'invalid channel' });
-      return json(res, 200, snapshot(list));
+      return json(res, 200, snapshot(CHANNEL_LIST));
     }
     if (req.method === 'GET' && url.pathname === '/healthz') return json(res, 200, { ok: true });
     if (req.method === 'GET' && PAGES[url.pathname]) return serveStatic(res, PAGES[url.pathname]);

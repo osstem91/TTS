@@ -31,12 +31,24 @@
   .ok{color:var(--ok)} .bad{color:var(--bad)}
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:6px}
   .dot.on{background:var(--ok)}
-  .presence{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
-  .prow{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin-top:6px;font-size:.95rem}
-  .dot{flex:none;align-self:center}
-  .phead{font-weight:600;white-space:nowrap}
-  .pbody{color:var(--muted)}
-  .pbody div{margin-bottom:2px}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  label.chip{display:inline-block;position:relative;margin:0;font-size:1rem;color:var(--fg)}
+  .chip input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+  .chip span{display:inline-block;padding:8px 18px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--fg);font-weight:600;user-select:none}
+  .chip input:checked + span{background:var(--accent);border-color:var(--accent);color:#fff}
+  .chip input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
+  .chip input:disabled{cursor:default}
+  .chip input:disabled + span{opacity:.55}
+  .chgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-top:14px}
+  .chbox{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--field)}
+  .chbox.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+  .chbox h3{margin:0 0 6px;font-size:1.05rem;display:flex;justify-content:space-between;align-items:center}
+  .chbox h3 small{font-weight:400;font-size:.75rem;color:var(--accent)}
+  .chbox .cnt{display:flex;justify-content:space-between;font-size:.9rem;margin-top:2px}
+  .chbox .cnt.zero{color:var(--muted)}
+  .chbox .who{margin-top:4px;padding-top:4px;border-top:1px dashed var(--line);font-size:.85rem;color:var(--muted)}
+  .chbox .who div{padding:1px 0;word-break:break-all}
+  .gridhint{font-size:.8rem;color:var(--muted);margin-top:6px}
   ul{list-style:none;margin:0;padding:0}
   li{padding:8px 0;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;align-items:flex-start}
   li:first-child{border-top:0}
@@ -56,18 +68,17 @@
   <section class="card">
     <div class="row">
       <div>
-        <label for="channel">채널 (여러 개는 쉼표로 구분, 예: room1, room2)</label>
-        <input id="channel" type="text" maxlength="400" autocomplete="off" spellcheck="false">
+        <label>채널 선택 (여러 개 선택 가능)</label>
+        <div class="chips" id="chips"></div>
+        <input id="channel" type="hidden">
       </div>
       <div>
         <label for="name">내 이름 (선택)</label>
         <input id="name" type="text" maxlength="20" autocomplete="off" placeholder="접속 현황에 표시됩니다">
       </div>
     </div>
-    <div class="presence" id="presence" aria-live="polite">
-      <div class="prow"><span class="dot" id="rdot"></span><span class="phead" id="rhead">수신자 확인 중…</span><span class="pbody" id="rbody"></span></div>
-      <div class="prow"><span class="dot" id="sdot"></span><span class="phead" id="shead">송신자 확인 중…</span><div class="pbody" id="sbody"></div></div>
-    </div>
+    <div class="chgrid" id="chgrid" aria-live="polite"></div>
+    <div class="gridhint">채널별 접속 현황 · 파란 테두리는 내가 선택한 채널</div>
   </section>
 
   <section class="card">
@@ -97,9 +108,25 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch {} },
   };
   const params = new URLSearchParams(location.search);
-  $('channel').value = params.get('channel') || store.get('channel', 'default');
   $('name').value = params.get('name') || store.get('name', '');
   $('interrupt').checked = store.get('interrupt', '0') === '1';
+  const CHANNELS = ['1ch', '2ch', '3ch', '4ch', '5ch'];
+  const selected = () => [...document.querySelectorAll('#chips input:checked')].map((i) => i.value);
+  const syncChannel = () => { $('channel').value = selected().join(','); store.set('channel', $('channel').value); };
+  let onChannelChange = () => {};
+  {
+    const initial = (params.get('channel') || store.get('channel', '1ch')).split(',').map((c) => c.trim()).filter((c) => CHANNELS.includes(c));
+    for (const c of CHANNELS) {
+      const label = document.createElement('label'); label.className = 'chip';
+      const input = document.createElement('input'); input.type = 'checkbox'; input.value = c;
+      input.checked = initial.length ? initial.includes(c) : c === '1ch';
+      const span = document.createElement('span'); span.textContent = c;
+      label.append(input, span);
+      $('chips').appendChild(label);
+      input.addEventListener('change', () => { syncChannel(); onChannelChange(); });
+    }
+    syncChannel();
+  }
 
   const parseChannels = (v) => {
     const list = [...new Set(String(v).split(',').map((c) => c.trim()).filter(Boolean))];
@@ -115,7 +142,7 @@
 
   function valid() {
     if (!channel()) {
-      setStatus('채널은 영문/숫자/-/_ 1~32자, 최대 10개, 쉼표로 구분해 주세요.', 'bad');
+      setStatus('채널을 하나 이상 선택해 주세요.', 'bad');
       return false;
     }
     return true;
@@ -184,9 +211,6 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   $('interrupt').onchange = () => store.set('interrupt', $('interrupt').checked ? '1' : '0');
-  for (const id of ['channel']) {
-    $(id).addEventListener('change', () => { const l = parseChannels($(id).value); if (l) $(id).value = l.join(', '); store.set(id, $(id).value); poll(); });
-  }
 
   const clientId = (() => {
     try { const v = sessionStorage.getItem('cid'); if (v) return v; } catch {}
@@ -198,42 +222,59 @@
   })();
 
   function renderPresence(d) {
-    const rlist = d.channels.map((c) => `${c}: ${d.receivers.by[c]}`).join(', ');
-    $('rhead').textContent = `수신자 ${d.receivers.total}명 접속 :`;
-    $('rbody').textContent = `[${rlist}]`;
-    $('rdot').className = 'dot' + (d.receivers.total > 0 ? ' on' : '');
-
-    $('shead').textContent = `송신자 ${d.senders.total}명 접속 :`;
-    $('sdot').className = 'dot' + (d.senders.total > 0 ? ' on' : '');
-    const box = $('sbody');
-    box.innerHTML = '';
+    const sel = selected();
+    const grid = $('chgrid');
+    grid.innerHTML = '';
     for (const c of d.channels) {
-      const v = d.senders.by[c];
-      const who = [...v.names];
-      if (v.anonymous) who.push(v.anonymous > 1 ? `익명 ${v.anonymous}명` : '익명');
-      const line = document.createElement('div');
-      line.textContent = `[${c}: ${v.count}` + (who.length ? ` - ${who.join(', ')}` : '') + ']';
-      box.appendChild(line);
+      const rc = d.receivers.by[c];
+      const sv = d.senders.by[c];
+      const box = document.createElement('div');
+      box.className = 'chbox' + (sel.includes(c) ? ' sel' : '');
+
+      const h = document.createElement('h3');
+      h.textContent = c;
+      if (sel.includes(c)) { const m = document.createElement('small'); m.textContent = '선택됨'; h.appendChild(m); }
+      box.appendChild(h);
+
+      const rrow = document.createElement('div');
+      rrow.className = 'cnt' + (rc ? '' : ' zero');
+      rrow.innerHTML = '<span>수신자</span><b></b>'; rrow.lastChild.textContent = `${rc}명`;
+      box.appendChild(rrow);
+
+      const srow = document.createElement('div');
+      srow.className = 'cnt' + (sv.count ? '' : ' zero');
+      srow.innerHTML = '<span>송신자</span><b></b>'; srow.lastChild.textContent = `${sv.count}명`;
+      box.appendChild(srow);
+
+      const who = [...sv.names];
+      if (sv.anonymous) who.push(sv.anonymous > 1 ? `익명 ${sv.anonymous}명` : '익명');
+      if (who.length) {
+        const wl = document.createElement('div'); wl.className = 'who';
+        for (const w of who) { const x = document.createElement('div'); x.textContent = `· ${w}`; wl.appendChild(x); }
+        box.appendChild(wl);
+      }
+      grid.appendChild(box);
     }
   }
 
   async function poll() {
-    if (!channel()) return;
     try {
-      const res = await fetch('/api/presence', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ channels: channel(), id: clientId, name: $('name').value.trim().slice(0, 20) }),
-        cache: 'no-store',
-      });
+      const chs = selected().join(',');
+      const res = chs
+        ? await fetch('/api/presence', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ channels: chs, id: clientId, name: $('name').value.trim().slice(0, 20) }),
+            cache: 'no-store',
+          })
+        : await fetch('/api/status', { cache: 'no-store' });
       if (!res.ok) throw new Error(String(res.status));
       renderPresence(await res.json());
     } catch {
-      $('rhead').textContent = '서버에 연결할 수 없음'; $('rbody').textContent = '';
-      $('shead').textContent = ''; $('sbody').textContent = '';
-      $('rdot').className = 'dot'; $('sdot').className = 'dot';
+      $('chgrid').textContent = '서버에 연결할 수 없습니다.';
     }
   }
+  onChannelChange = poll;
   $('name').addEventListener('change', () => { store.set('name', $('name').value.trim()); poll(); });
   window.addEventListener('pagehide', () => {
     try { navigator.sendBeacon('/api/presence', new Blob([JSON.stringify({ id: clientId, leave: true })], { type: 'application/json' })); } catch {}

@@ -39,6 +39,14 @@
   .empty,.hint{color:var(--muted);font-size:.9rem}
   .hint{margin-top:8px}
   .chk{display:flex;align-items:center;gap:6px;font-size:.9rem}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  label.chip{display:inline-block;position:relative;margin:0;font-size:1rem;color:var(--fg)}
+  .chip input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+  .chip span{display:inline-block;padding:8px 18px;border:1px solid var(--line);border-radius:999px;background:var(--field);color:var(--fg);font-weight:600;user-select:none}
+  .chip input:checked + span{background:var(--accent);border-color:var(--accent);color:#fff}
+  .chip input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
+  .chip input:disabled{cursor:default}
+  .chip input:disabled + span{opacity:.55}
 </style>
 </head>
 <body>
@@ -51,8 +59,9 @@
   <section class="card">
     <div class="row">
       <div>
-        <label for="channel">채널 (여러 개는 쉼표로 구분, 예: room1, room2)</label>
-        <input id="channel" type="text" maxlength="400" autocomplete="off" spellcheck="false">
+        <label>채널 선택 (여러 개 선택 가능)</label>
+        <div class="chips" id="chips"></div>
+        <input id="channel" type="hidden">
       </div>
     </div>
     <div class="bar">
@@ -95,7 +104,23 @@
   }
 
   const params = new URLSearchParams(location.search);
-  $('channel').value = params.get('channel') || store.get('channel', 'default');
+  const CHANNELS = ['1ch', '2ch', '3ch', '4ch', '5ch'];
+  const selected = () => [...document.querySelectorAll('#chips input:checked')].map((i) => i.value);
+  const syncChannel = () => { $('channel').value = selected().join(','); store.set('channel', $('channel').value); };
+  let onChannelChange = () => {};
+  {
+    const initial = (params.get('channel') || store.get('channel', '1ch')).split(',').map((c) => c.trim()).filter((c) => CHANNELS.includes(c));
+    for (const c of CHANNELS) {
+      const label = document.createElement('label'); label.className = 'chip';
+      const input = document.createElement('input'); input.type = 'checkbox'; input.value = c;
+      input.checked = initial.length ? initial.includes(c) : c === '1ch';
+      const span = document.createElement('span'); span.textContent = c;
+      label.append(input, span);
+      $('chips').appendChild(label);
+      input.addEventListener('change', () => { syncChannel(); onChannelChange(); });
+    }
+    syncChannel();
+  }
   for (const [id, def] of [['rate', '1'], ['pitch', '1'], ['volume', '1']]) {
     $(id).value = store.get(id, def);
     const show = () => { $(id + 'V').textContent = Number($(id).value).toFixed(id === 'volume' ? 2 : 1); };
@@ -176,6 +201,7 @@
 
   /* ---------- 연결 ---------- */
   let es = null;
+  const setChipsDisabled = (v) => document.querySelectorAll('#chips input').forEach((i) => { i.disabled = v; });
   function setState(kind, msg) {
     $('dot').className = 'dot' + (kind === 'on' ? ' on' : kind === 'err' ? ' err' : '');
     $('state').textContent = msg;
@@ -183,7 +209,7 @@
 
   function start() {
     const list = parseChannels($('channel').value);
-    if (!list) { setState('err', '채널은 영문/숫자/-/_ 1~32자, 최대 10개, 쉼표로 구분'); return; }
+    if (!list) { setState('err', '채널을 하나 이상 선택해 주세요'); return; }
     subs = list;
     const ch = list.join(', ');
     $('channel').value = ch;
@@ -211,6 +237,7 @@
     es.addEventListener('stop', () => synth.cancel());
     $('toggle').textContent = '■ 수신 종료';
     $('toggle').className = '';
+    setChipsDisabled(true);
   }
 
   function stop() {
@@ -218,7 +245,7 @@
   }
 
   $('toggle').onclick = () => {
-    if (es) { stop(); synth.cancel(); setState('', '대기 중'); $('toggle').textContent = '▶ 수신 시작'; $('toggle').className = 'primary'; }
+    if (es) { stop(); synth.cancel(); setChipsDisabled(false); setState('', '대기 중'); $('toggle').textContent = '▶ 수신 시작'; $('toggle').className = 'primary'; }
     else start();
   };
   $('stop').onclick = () => synth.cancel();
