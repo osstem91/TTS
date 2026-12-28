@@ -9,7 +9,7 @@
   @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#181b21;--fg:#e6e8eb;--muted:#9aa3af;--accent:#60a5fa;--line:#2a2f38;--field:#0f1115}}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif}
-  main{width:min(680px,94vw);margin:0 auto;padding:24px 0 48px}
+  main{width:min(980px,94vw);margin:0 auto;padding:24px 0 48px}
   header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px}
   h1{font-size:1.3rem;margin:0}
   nav a{color:var(--accent);text-decoration:none;font-size:.9rem}
@@ -39,16 +39,16 @@
   .chip input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
   .chip input:disabled{cursor:default}
   .chip input:disabled + span{opacity:.55}
-  .chgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;margin-top:14px}
-  .chbox{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--field)}
+  .chgrid{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+  .chbox{display:flex;align-items:center;flex-wrap:wrap;gap:6px 22px;border:1px solid var(--line);border-radius:10px;padding:12px 16px;background:var(--field)}
   .chbox.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
-  .chbox h3{margin:0 0 6px;font-size:1.05rem;display:flex;justify-content:space-between;align-items:center}
+  .chbox h3{margin:0;min-width:3.2rem;font-size:1.15rem;display:flex;align-items:center;gap:8px}
   .chbox h3 small{font-weight:400;font-size:.75rem;color:var(--accent)}
-  .chbox .cnt{display:flex;justify-content:space-between;font-size:.9rem;margin-top:2px}
-  .chbox .cnt.zero{color:var(--muted)}
-  .chbox .who{margin-top:4px;padding-top:4px;border-top:1px dashed var(--line);font-size:.85rem;color:var(--muted)}
-  .chbox .who div{padding:1px 0;word-break:break-all}
-  .gridhint{font-size:.8rem;color:var(--muted);margin-top:6px}
+  .chbox .cnt{display:flex;align-items:baseline;gap:8px;min-width:8.5rem;font-size:.95rem}
+  .chbox .cnt span{color:var(--muted)}
+  .chbox .cnt.zero{opacity:.5}
+  .chbox .who{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:8rem}
+  .chbox .who div{padding:2px 10px;border:1px solid var(--line);border-radius:999px;font-size:.85rem;color:var(--fg);word-break:break-all}
   ul{list-style:none;margin:0;padding:0}
   li{padding:8px 0;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;align-items:flex-start}
   li:first-child{border-top:0}
@@ -78,7 +78,6 @@
       </div>
     </div>
     <div class="chgrid" id="chgrid" aria-live="polite"></div>
-    <div class="gridhint">채널별 접속 현황 · 파란 테두리는 내가 선택한 채널</div>
   </section>
 
   <section class="card">
@@ -111,6 +110,7 @@
   $('name').value = params.get('name') || store.get('name', '');
   $('interrupt').checked = store.get('interrupt', '0') === '1';
   const CHANNELS = ['1ch', '2ch', '3ch', '4ch', '5ch'];
+  const chName = (c) => c.replace(/ch$/, ''); // 화면 표시용: 1ch -> 1
   const selected = () => [...document.querySelectorAll('#chips input:checked')].map((i) => i.value);
   const syncChannel = () => { $('channel').value = selected().join(','); store.set('channel', $('channel').value); };
   let onChannelChange = () => {};
@@ -120,7 +120,7 @@
       const label = document.createElement('label'); label.className = 'chip';
       const input = document.createElement('input'); input.type = 'checkbox'; input.value = c;
       input.checked = initial.length ? initial.includes(c) : c === '1ch';
-      const span = document.createElement('span'); span.textContent = c;
+      const span = document.createElement('span'); span.textContent = chName(c);
       label.append(input, span);
       $('chips').appendChild(label);
       input.addEventListener('change', () => { syncChannel(); onChannelChange(); });
@@ -232,7 +232,7 @@
       box.className = 'chbox' + (sel.includes(c) ? ' sel' : '');
 
       const h = document.createElement('h3');
-      h.textContent = c;
+      h.textContent = chName(c);
       if (sel.includes(c)) { const m = document.createElement('small'); m.textContent = '선택됨'; h.appendChild(m); }
       box.appendChild(h);
 
@@ -250,7 +250,7 @@
       if (sv.anonymous) who.push(sv.anonymous > 1 ? `익명 ${sv.anonymous}명` : '익명');
       if (who.length) {
         const wl = document.createElement('div'); wl.className = 'who';
-        for (const w of who) { const x = document.createElement('div'); x.textContent = `· ${w}`; wl.appendChild(x); }
+        for (const w of who) { const x = document.createElement('div'); x.textContent = w; wl.appendChild(x); }
         box.appendChild(wl);
       }
       grid.appendChild(box);

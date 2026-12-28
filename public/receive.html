@@ -105,6 +105,7 @@
 
   const params = new URLSearchParams(location.search);
   const CHANNELS = ['1ch', '2ch', '3ch', '4ch', '5ch'];
+  const chName = (c) => c.replace(/ch$/, ''); // 화면 표시용: 1ch -> 1
   const selected = () => [...document.querySelectorAll('#chips input:checked')].map((i) => i.value);
   const syncChannel = () => { $('channel').value = selected().join(','); store.set('channel', $('channel').value); };
   let onChannelChange = () => {};
@@ -114,7 +115,7 @@
       const label = document.createElement('label'); label.className = 'chip';
       const input = document.createElement('input'); input.type = 'checkbox'; input.value = c;
       input.checked = initial.length ? initial.includes(c) : c === '1ch';
-      const span = document.createElement('span'); span.textContent = c;
+      const span = document.createElement('span'); span.textContent = chName(c);
       label.append(input, span);
       $('chips').appendChild(label);
       input.addEventListener('change', () => { syncChannel(); onChannelChange(); });
@@ -191,8 +192,8 @@
     const t = document.createElement('span'); t.className = 't'; t.textContent = m.text;
     const time = document.createElement('span'); time.className = 'm';
     time.textContent = new Date(m.at || Date.now()).toLocaleTimeString('ko-KR', { hour12: false });
-    const tag = (m.channels || []).filter((c) => subs.includes(c)).join(', ');
-    if (tag && subs.length > 1) time.textContent = `[${tag}] ` + time.textContent;
+    const tag = (m.channels || []).filter((c) => subs.includes(c)).map(chName).join(', ');
+    if (tag && subs.length > 1) time.textContent = `[채널 ${tag}] ` + time.textContent;
     li.append(t, time);
     $('log').prepend(li);
     while ($('log').children.length > 50) $('log').lastChild.remove();
@@ -221,8 +222,8 @@
     stop();
     setState('', '연결 중…');
     es = new EventSource(`/events?channel=${encodeURIComponent(list.join(','))}`);
-    es.addEventListener('hello', () => setState('on', `수신 중 — 채널 ${ch}`));
-    es.onopen = () => setState('on', `수신 중 — 채널 ${ch}`);
+    es.addEventListener('hello', () => setState('on', `수신 중 — 채널 ${list.map(chName).join(', ')}`));
+    es.onopen = () => setState('on', `수신 중 — 채널 ${list.map(chName).join(', ')}`);
     es.onerror = () => {
       if (es && es.readyState === EventSource.CLOSED) setState('err', '연결 거부됨 (채널 이름 확인)');
       else setState('err', '연결 끊김 — 재연결 시도 중…');
