@@ -12,6 +12,7 @@
   main{width:min(560px,92vw)}
   h1{font-size:1.4rem;margin:0 0 .25rem}
   p{color:var(--muted);margin:0 0 1.5rem}
+  .notice{margin:0 0 1.25rem;padding:10px 14px;border:1px solid var(--accent);border-radius:10px;color:var(--fg);font-weight:600;background:var(--card)}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
   a.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;text-decoration:none;color:inherit;transition:border-color .15s}
   a.card:hover{border-color:var(--accent)}
@@ -24,6 +25,7 @@
 <main>
   <h1>웹 TTS 중계</h1>
   <p>송신 페이지에서 입력한 텍스트가 수신 페이지가 열린 PC에서 바로 음성으로 재생됩니다.</p>
+  <div class="notice" role="note">마소 엣지Edge 로만 정상작동합니다</div>
   <div class="grid">
     <a class="card" href="/send"><b>송신 페이지</b><span>텍스트를 입력해 전송</span></a>
     <a class="card" href="/receive"><b>수신 페이지</b><span>음성으로 출력할 PC에서 열기</span></a>
